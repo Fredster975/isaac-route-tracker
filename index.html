@@ -169,7 +169,7 @@ label,.lbl{display:grid;gap:6px;font-weight:700;font-size:14px}
 <h1>Isaac</h1>
 <p>Colour-graded problems at Isaac, Tel Aviv. One sector resets every Sunday.</p>
 </div>
-<div class="act"><div id="sessBox"></div><button id="add" type="button">Add problem</button></div>
+<div class="act"><div id="sessBox"></div><button id="add" type="button">Add problem</button><button id="signOut" type="button" class="ghost" hidden>Sign out</button></div>
 </header>
 
 <div class="split">
@@ -280,10 +280,27 @@ label,.lbl{display:grid;gap:6px;font-weight:700;font-size:14px}
 </div>
 </div>
 </dialog>
+<dialog id="adlg">
+<form id="afrm">
+<h2>Sign in to Isaac</h2>
+<p id="aP">Enter your email and we'll send you a sign-in link. No password needed.</p>
+<label id="aRow">Email<input type="email" id="aEmail" required autocomplete="email" inputmode="email"></label>
+<div class="end"><button class="pri" type="submit" id="aGo">Email me a link</button></div>
+</form>
+</dialog>
+<dialog id="ndlg">
+<form id="nfrm">
+<h2>What should friends call you?</h2>
+<p>This name shows on your stamp card and in the friends feed.</p>
+<label>Name<input id="nName" required maxlength="40" autocomplete="nickname"></label>
+<div class="end"><button class="pri" type="submit">Save</button></div>
+</form>
+</dialog>
 <input type="file" id="pick" accept="image/*" multiple hidden>
 <datalist id="setters"></datalist>
 <div id="toast" role="status"><span id="toastT"></span><button type="button" id="undo">Undo</button></div>
 
+<script src="config.js"></script>
 <script>
 {
 /* Isaac's colour levels, easiest first */
@@ -455,7 +472,8 @@ if(q)r=r.filter(x=>[x.name,secOf(x.wall)[1],secOf(x.wall)[2],x.setter,lvOf(x.lev
 const by={new:(a,b)=>(b.set||'').localeCompare(a.set||''),old:(a,b)=>(a.set||'').localeCompare(b.set||''),hard:(a,b)=>lvIdx(b.level)-lvIdx(a.level),easy:(a,b)=>lvIdx(a.level)-lvIdx(b.level)}[so];
 return r.sort(by);
 }
-const purl=p=>demoUrls[p.id]||('/_blob/'+encodeURIComponent(p.id));
+let photoBase='';
+const purl=p=>demoUrls[p.id]||(photoBase?photoBase+String(p.id).split('/').map(encodeURIComponent).join('/'):'/_blob/'+encodeURIComponent(p.id));
 const tcol=k=>DARKTXT.has(k)?'#1a1b20':'#fff';
 let lastStamp=null;
 function feelHtml(r,canLog){
@@ -674,17 +692,80 @@ render();
 /* ---------- connect ---------- */
 function startDemo(){demo=true;canWrite=true;ticksReady=true;demoData();
 $('mode').textContent='Sample problems and climbers shown: this view can’t reach the shared board, so changes here aren’t saved.';render()}
+/* Supabase backend: used when the page runs outside Claude with config.js filled in */
+const SBJS='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
+const loadScript=src=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Could not load '+src));document.head.appendChild(s)});
+function sbAdapter(sb,uid){
+const T={routes:{table:'routes',key:'id'},ticks:{table:'ticks',key:'user_id'}};
+const snap=(rows,k)=>({docs:rows.map(r=>({id:r[k],data:()=>r.data||{}})),metadata:{fromCache:false}});
+const none={docs:[],metadata:{fromCache:false}};
+const all=async t=>{const {data,error}=await sb.from(t.table).select(t.key+',data');if(error)throw error;return data||[]};
+const now=()=>new Date().toISOString();
+const db={
+collection(path){const t=T[path];return{
+async get(){return t?snap(await all(t),t.key):none},
+onSnapshot(cb,err){if(!t){cb(none);return()=>{}}
+let tm=0;const load=()=>all(t).then(r=>cb(snap(r,t.key))).catch(e=>err&&err(e));load();
+const ch=sb.channel('live-'+t.table).on('postgres_changes',{event:'*',schema:'public',table:t.table},()=>{clearTimeout(tm);tm=setTimeout(load,250)}).subscribe();
+return()=>sb.removeChannel(ch)}}},
+doc(path){const [c,id]=path.split('/'),t=T[c];if(!t)throw new Error('Unknown path '+path);return{
+async set(data){const {error}=await sb.from(t.table).upsert({[t.key]:id,data,updated_at:now()});if(error)throw error},
+async update(patch){const {data:row,error:e1}=await sb.from(t.table).select('data').eq(t.key,id).single();if(e1)throw e1;
+const {error}=await sb.from(t.table).update({data:{...(row.data||{}),...patch},updated_at:now()}).eq(t.key,id);if(error)throw error},
+async delete(){const {error}=await sb.from(t.table).delete().eq(t.key,id);if(error)throw error}}}};
+const usr={id:async()=>uid,can:async()=>true,
+profiles:async ids=>{const {data}=await sb.from('profiles').select('id,name').in('id',ids);const o={};(data||[]).forEach(p=>{o[p.id]={name:p.name||''}});return o}};
+const ast={upload:async b=>{const path=uid+'/'+Date.now().toString(36)+Math.random().toString(36).slice(2,7)+'.jpg';
+const {error}=await sb.storage.from('photos').upload(path,b,{contentType:b.type||'image/jpeg'});if(error)throw error;return{id:path}},
+delete:async id=>{const {error}=await sb.storage.from('photos').remove([id]);if(error)throw error}};
+return {db,user:usr,assets:ast};
+}
+['adlg','ndlg'].forEach(id=>$(id).addEventListener('cancel',e=>e.preventDefault()));
+function signIn(sb){
+$('mode').textContent='Sign in to see the board.';$('adlg').showModal();
+$('afrm').addEventListener('submit',async e=>{e.preventDefault();const email=$('aEmail').value.trim();if(!email)return;
+$('aGo').disabled=true;$('aGo').textContent='Sending…';
+const {error}=await sb.auth.signInWithOtp({email,options:{emailRedirectTo:location.origin+location.pathname}});
+if(error){$('aP').textContent='That didn’t work: '+error.message;$('aGo').disabled=false;$('aGo').textContent='Email me a link';return}
+$('aP').textContent='Check your email ('+email+') and tap the link. It opens this page signed in. You can close this tab.';$('aRow').hidden=true;$('aGo').hidden=true});
+}
+function askName(sb,uid,guess){return new Promise(res=>{$('nName').value=guess||'';$('ndlg').showModal();
+$('nfrm').addEventListener('submit',async e=>{e.preventDefault();const name=$('nName').value.trim().slice(0,40);if(!name)return;
+const {error}=await sb.from('profiles').upsert({id:uid,name,updated_at:new Date().toISOString()});
+if(error){toast('Couldn’t save your name: '+error.message,null);return}
+$('ndlg').close();res()})})}
+async function connectSupabase(cfg){
+$('mode').textContent='Connecting…';
+await loadScript(SBJS);
+const sb=window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseKey);
+const {data:{session}}=await sb.auth.getSession();
+if(!session){signIn(sb);return false}
+const uid=session.user.id;
+photoBase=cfg.supabaseUrl.replace(/\/+$/,'')+'/storage/v1/object/public/photos/';
+({db,user,assets}=sbAdapter(sb,uid));
+const {data:prof}=await sb.from('profiles').select('name').eq('id',uid).maybeSingle();
+if(!prof||!prof.name)await askName(sb,uid,(session.user.email||'').split('@')[0]);
+$('signOut').hidden=false;$('signOut').addEventListener('click',async()=>{await sb.auth.signOut();location.reload()});
+return true;
+}
 (async()=>{
+const cfg=window.ISAAC_CONFIG||{};
+if(!window.claude?.use){
+if(cfg.supabaseUrl&&cfg.supabaseKey){
+try{if(!await connectSupabase(cfg))return}catch(e){$('mode').textContent='Couldn’t connect to Supabase: '+(e&&e.message||'error')+'. Check config.js.';return}
+}else{startDemo();$('mode').textContent='Preview with sample problems and climbers: nothing is saved. To run your own shared copy, fill in config.js (see the README).';return}
+}else{
 const timer=setTimeout(()=>{if(!db&&!demo)startDemo()},10000);
-try{[db,user,assets]=await Promise.all([window.claude?.use?.('db'),window.claude?.use?.('user'),window.claude?.use?.('assets')])}catch(e){}
+try{[db,user,assets]=await Promise.all([window.claude.use('db'),window.claude.use('user'),window.claude.use('assets')])}catch(e){}
 if(demo)return;
 clearTimeout(timer);
 if(!db)return startDemo();
+}
 try{const c=await user?.can?.('data.write');canWrite=c!==false;me=user?await user.id():null}catch(e){}
 $('mode').textContent='Loading problems…';
 const lt=setTimeout(()=>{$('mode').textContent='Still loading the board…'},10000);
 db.collection('routes').onSnapshot(s=>{clearTimeout(lt);routes=s.docs.map(d=>({id:d.id,...d.data()}));
-$('mode').textContent=canWrite?'Shared with everyone who can open this page. Friends see each other’s logbooks.':'You can view this board. Ask the owner for contributor access to log your climbs.';render();loadNames()},
+$('mode').textContent=canWrite?'Shared board: everyone signed in sees the same problems and each other\u2019s logbooks.':'You can view this board. Ask the owner for contributor access to log your climbs.';render();loadNames()},
 e=>{clearTimeout(lt);$('mode').textContent='Couldn’t load problems: '+(e&&e.message||'error')});
 let migrated=false;
 db.collection('ticks').onSnapshot(async s=>{
