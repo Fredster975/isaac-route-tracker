@@ -21,6 +21,9 @@ Climbing tracker for Isaac, Tel Aviv: time at the gym against a 3h weekly goal (
 
 ## Server
 
+The database schema lives in `beta/supabase/migrations/` (the Supabase project `walltime`'s migrations, in order). The `walltime_api` password is set separately and never committed.
+
+
 `server/` on Vercel (project `walltime`), Supabase project `walltime` (tables `sessions`, `sends`; the server logs in as `walltime_api`, which can only touch those two).
 
 - `GET /api/data` (WEB_TOKEN or STATS_TOKEN): every live session and climb. `POST /api/data` (WEB_TOKEN only): `saveSession`, `deleteSession`, `saveSend`, `deleteSend`.
