@@ -1,0 +1,12 @@
+{
+  "name": "beta",
+  "short_name": "beta",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fdf0ef",
+  "theme_color": "#fdf0ef",
+  "icons": [
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

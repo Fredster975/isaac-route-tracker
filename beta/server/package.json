@@ -1,0 +1,22 @@
+{
+  "name": "walltime-server",
+  "private": true,
+  "type": "module",
+  "description": "Wall Time's sync API and Claude connector (MCP). Vercel functions over Supabase Postgres.",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "smoke": "tsx scripts/smoke.ts"
+  },
+  "dependencies": {
+    "postgres": "^3.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
